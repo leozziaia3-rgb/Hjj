@@ -3,6 +3,7 @@ import {
   HandResultPostProcessor,
   type ProcessedHandFrameOutput,
 } from './handResultPostProcessor';
+import { prepareMediaPipeModuleLogging } from './mediapipeLogFilter';
 import {
   fetchBytesResilient,
   readCachedWasmAssets,
@@ -208,6 +209,7 @@ async function createHandLandmarkerInWorker(
     consecutiveSlowGpuFrames = 0;
 
     if (!forceCpuDelegate) {
+      const gpuModuleGuard = prepareMediaPipeModuleLogging();
       try {
         const gpuInstance = await HandLandmarker.createFromOptions(fileset, {
           baseOptions: { ...baseOptions, delegate: 'GPU' },
@@ -234,6 +236,8 @@ async function createHandLandmarkerInWorker(
           return { ok: false, error: 'Worker desechado' };
         }
         forceCpuDelegate = true;
+      } finally {
+        gpuModuleGuard.restore();
       }
     }
 
@@ -241,15 +245,21 @@ async function createHandLandmarkerInWorker(
     if (!cpuGlobal.ModuleFactory && mod.default) {
       cpuGlobal.ModuleFactory = mod.default;
     }
-    const cpuInstance = await HandLandmarker.createFromOptions(fileset, {
-      baseOptions: { ...baseOptions, delegate: 'CPU' },
-      runningMode: 'VIDEO',
-      numHands,
-      minHandDetectionConfidence: 0.42,
-      minHandPresenceConfidence: 0.4,
-      minTrackingConfidence: 0.3,
-      ...(canvas ? { canvas: canvas as unknown as HTMLCanvasElement } : {}),
-    } as Parameters<typeof HandLandmarker.createFromOptions>[1]);
+    const cpuModuleGuard = prepareMediaPipeModuleLogging();
+    let cpuInstance: HandLandmarker;
+    try {
+      cpuInstance = await HandLandmarker.createFromOptions(fileset, {
+        baseOptions: { ...baseOptions, delegate: 'CPU' },
+        runningMode: 'VIDEO',
+        numHands,
+        minHandDetectionConfidence: 0.42,
+        minHandPresenceConfidence: 0.4,
+        minTrackingConfidence: 0.3,
+        ...(canvas ? { canvas: canvas as unknown as HTMLCanvasElement } : {}),
+      } as Parameters<typeof HandLandmarker.createFromOptions>[1]);
+    } finally {
+      cpuModuleGuard.restore();
+    }
     if (isDisposed || generation !== workerInitGen) {
       cpuInstance.close();
       return { ok: false, error: 'Worker desechado' };

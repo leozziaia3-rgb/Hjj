@@ -1,5 +1,6 @@
 package com.aistudio.gestocam.vnxrkq.control
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -39,6 +40,13 @@ object DeviceActionExecutor {
 
   private fun markActionTimestamp() {
     lastActionElapsedMs.set(SystemClock.elapsedRealtime())
+  }
+
+  fun triggerFeedbackHaptic(context: Context, hapticEnabled: Boolean) {
+    markActionTimestamp()
+    if (hapticEnabled) {
+      triggerHaptic(context.applicationContext)
+    }
   }
 
   private val _events =
@@ -155,6 +163,7 @@ object DeviceActionExecutor {
             ActionLifecycleState.COMPLETED -> {
               if (terminalOnce.compareAndSet(false, true)) {
                 if (hapticEnabled && hapticOnce.compareAndSet(false, true)) {
+                  markActionTimestamp()
                   triggerHaptic(appContext)
                 }
                 val completedEvent =
@@ -298,13 +307,14 @@ object DeviceActionExecutor {
     confidence: Float,
     hapticEnabled: Boolean,
     gestureLabel: String = "Abrir $appLabel",
+    allowDirectStartFallback: Boolean = isProcessInForeground(context),
   ): GestureEvent {
     val appContext = context.applicationContext
     val a11yService = GestureControlAccessibilityService.instance
     val launched =
       if (a11yService != null && a11yService.launchAppIntent(launchIntent)) {
         true
-      } else {
+      } else if (allowDirectStartFallback) {
         val fallbackIntent =
           Intent(launchIntent).apply {
             addFlags(
@@ -316,6 +326,8 @@ object DeviceActionExecutor {
           appContext.startActivity(fallbackIntent)
           true
         }.getOrDefault(false)
+      } else {
+        false
       }
 
     if (launched) {
@@ -397,6 +409,7 @@ object DeviceActionExecutor {
           ActionLifecycleState.QUEUED -> Unit
           ActionLifecycleState.ACCEPTED -> {
             if (acceptedOnce.compareAndSet(false, true)) {
+              markActionTimestamp()
               if (hapticEnabled && hapticOnce.compareAndSet(false, true)) {
                 triggerHaptic(appContext)
               }
@@ -425,6 +438,7 @@ object DeviceActionExecutor {
           ActionLifecycleState.COMPLETED -> {
             if (terminalOnce.compareAndSet(false, true)) {
               if (hapticEnabled && hapticOnce.compareAndSet(false, true)) {
+                markActionTimestamp()
                 triggerHaptic(appContext)
               }
               val completedEvent =
@@ -520,6 +534,7 @@ object DeviceActionExecutor {
         ActionLifecycleState.QUEUED -> Unit
         ActionLifecycleState.ACCEPTED -> {
           if (phase == WandDragPhase.START && acceptedOnce.compareAndSet(false, true)) {
+            markActionTimestamp()
             if (hapticEnabled && hapticOnce.compareAndSet(false, true)) {
               triggerHaptic(appContext)
             }
@@ -544,6 +559,7 @@ object DeviceActionExecutor {
         }
         ActionLifecycleState.COMPLETED -> {
           if (phase == WandDragPhase.END && terminalOnce.compareAndSet(false, true)) {
+            markActionTimestamp()
             if (hapticEnabled && hapticOnce.compareAndSet(false, true)) {
               triggerHaptic(appContext)
             }
@@ -638,5 +654,17 @@ object DeviceActionExecutor {
         }
       }
     }
+  }
+
+  private fun isProcessInForeground(context: Context): Boolean {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+    val pkg = context.packageName
+    return runCatching {
+        am.runningAppProcesses?.any { proc ->
+          proc.processName == pkg &&
+            proc.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        } == true
+      }
+      .getOrDefault(false)
   }
 }

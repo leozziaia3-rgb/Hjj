@@ -108,7 +108,8 @@ fun CameraHudView(
   var lastShownVoiceTs by remember { mutableLongStateOf(telemetry.lastVoiceCommandTimestamp) }
   val wandClickBannerLabel = stringResource(R.string.hud_banner_wand_click)
 
-  val isHudTriggerActive = isDetectorActive || telemetry.isVoiceListening
+  val isHudTriggerActive =
+    isDetectorActive || telemetry.isVoiceListening || telemetry.isVoiceEnabled
 
   LaunchedEffect(isHudTriggerActive, showGestureBanner, bannerToken) {
     if (!isHudTriggerActive) {
@@ -589,7 +590,8 @@ fun CameraHudView(
             color = Color(0xFFF5F5F7),
           )
           val showVoiceIndicator =
-            (isDetectorActive && (telemetry.isVoiceListening || telemetry.isVoiceEnabled)) ||
+            telemetry.isVoiceListening ||
+              telemetry.isVoiceEnabled ||
               voiceModelState is VoiceModelState.Downloading
           if (showVoiceIndicator) {
             Spacer(modifier = Modifier.width(6.dp))
@@ -598,6 +600,7 @@ fun CameraHudView(
               contentDescription = null,
               tint =
                 when {
+                  !telemetry.voiceErrorMessage.isNullOrBlank() -> amberColor
                   telemetry.isVoiceSpeechActive -> secondaryColor
                   telemetry.isVoiceListening && !telemetry.isVoicePlaybackGuarded -> secondaryColor
                   telemetry.isVoicePlaybackGuarded -> amberColor

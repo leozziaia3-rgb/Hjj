@@ -1659,10 +1659,10 @@ class DetectorKinematicsTest {
 
     // 3. KalmanRoiTracker ignores stale bounding box update >50ms older
     val roiTracker = KalmanRoiTracker()
-    roiTracker.observeHandBounds(NormalizedRect(0.4f, 0.4f, 0.6f, 0.6f), 1000L)
-    val beforeStale = roiTracker.predictSearchRoi(1000L)
-    roiTracker.observeHandBounds(NormalizedRect(0.05f, 0.05f, 0.2f, 0.2f), 900L)
-    val afterStale = roiTracker.predictSearchRoi(1000L)
+    roiTracker.observeHandBounds(NormalizedRect(0.4f, 0.4f, 0.6f, 0.6f), 1000L, isHighConfidence = true)
+    val beforeStale = roiTracker.predictNextRoi(1000L)!!
+    roiTracker.observeHandBounds(NormalizedRect(0.05f, 0.05f, 0.2f, 0.2f), 900L, isHighConfidence = true)
+    val afterStale = roiTracker.predictNextRoi(1000L)!!
     assertEquals(beforeStale.left, afterStale.left, 0.0001f)
     assertEquals(beforeStale.top, afterStale.top, 0.0001f)
 

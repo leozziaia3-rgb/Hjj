@@ -31,19 +31,21 @@ data class AppMatchResult(
 object AppLaunchMatcher {
   private val commonPackageAliases: Map<String, Set<String>> =
     mapOf(
-      "com.google.android.youtube" to setOf("youtube", "yutub", "yu tub", "yo tuve", "youtobe", "yutu", "lliutub"),
+      "com.google.android.youtube" to setOf("youtube", "you tube", "yutub", "yu tub", "yo tuve", "youtobe", "yutu", "lliutub"),
       "com.whatsapp" to setOf("whatsapp", "wasap", "guasap", "guatsap", "watsap", "guasa", "wasa", "whats app"),
       "com.whatsapp.w4b" to setOf("whatsapp business", "wasap business", "guasap business"),
-      "com.instagram.android" to setOf("instagram", "insta", "instagran"),
-      "com.zhiliaoapp.musically" to setOf("tiktok", "tik tok", "tictoc", "tito"),
-      "com.ss.android.ugc.trill" to setOf("tiktok", "tik tok", "tictoc", "tito"),
-      "org.telegram.messenger" to setOf("telegram", "telegran", "telegra"),
+      "com.instagram.android" to setOf("instagram", "insta", "instagran", "insta gram"),
+      "com.zhiliaoapp.musically" to setOf("tiktok", "tik tok", "tic toc", "tictoc", "tito"),
+      "com.ss.android.ugc.trill" to setOf("tiktok", "tik tok", "tic toc", "tictoc", "tito"),
+      "org.telegram.messenger" to setOf("telegram", "telegran", "telegra", "tele gram"),
       "org.telegram.messenger.web" to setOf("telegram", "telegran", "telegra"),
-      "com.spotify.music" to setOf("spotify", "espotifai", "spotifai", "espotify", "spoty"),
+      "com.spotify.music" to setOf("spotify", "espotifai", "spotifai", "espotify", "spotifi", "spoty"),
       "com.netflix.mediaclient" to setOf("netflix", "neflis", "netflis"),
       "com.amazon.avod.thirdpartyclient" to setOf("prime video", "amazon prime", "prime"),
       "com.disney.disneyplus" to setOf("disney", "disney plus"),
       "com.android.chrome" to setOf("chrome", "crom", "crome", "google chrome", "navegador"),
+      "com.sec.android.app.sbrowser" to setOf("navegador", "internet", "samsung internet"),
+      "com.mi.globalbrowser" to setOf("navegador", "mi browser", "browser"),
       "org.mozilla.firefox" to setOf("firefox", "faierfox"),
       "com.opera.browser" to setOf("opera"),
       "com.brave.browser" to setOf("brave", "breiv"),
@@ -52,6 +54,8 @@ object AppLaunchMatcher {
       "com.google.android.apps.maps" to setOf("maps", "mapas", "google maps"),
       "com.waze" to setOf("waze", "guais", "ueis"),
       "com.google.android.googlequicksearchbox" to setOf("google", "gugle", "gugel", "buscador"),
+      "com.openai.chatgpt" to setOf("chatgpt", "chat gpt", "gpt"),
+      "com.google.android.apps.bard" to setOf("gemini", "geminis"),
       "com.facebook.katana" to setOf("facebook", "feisbuk", "feisbu", "feis"),
       "com.facebook.lite" to setOf("facebook", "facebook lite", "feisbuk"),
       "com.facebook.orca" to setOf("messenger", "mesenger"),
@@ -67,12 +71,16 @@ object AppLaunchMatcher {
       "com.android.calculator2" to setOf("calculadora"),
       "com.sec.android.app.popupcalculator" to setOf("calculadora"),
       "com.miui.calculator" to setOf("calculadora"),
+      "com.oneplus.calculator" to setOf("calculadora"),
+      "com.coloros.calculator" to setOf("calculadora"),
       "com.google.android.calendar" to setOf("calendario", "agenda"),
       "com.samsung.android.calendar" to setOf("calendario", "agenda"),
       "com.android.camera" to setOf("camara"),
       "com.android.camera2" to setOf("camara"),
       "com.sec.android.app.camera" to setOf("camara"),
       "com.miui.camera" to setOf("camara"),
+      "com.oplus.camera" to setOf("camara"),
+      "com.huawei.camera" to setOf("camara"),
       "com.google.android.GoogleCamera" to setOf("camara"),
       "com.google.android.apps.photos" to setOf("fotos", "google fotos", "galeria"),
       "com.miui.gallery" to setOf("galeria", "fotos"),
@@ -83,11 +91,17 @@ object AppLaunchMatcher {
       "com.android.dialer" to setOf("telefono", "llamadas"),
       "com.samsung.android.dialer" to setOf("telefono", "llamadas"),
       "com.google.android.contacts" to setOf("contactos", "agenda"),
+      "com.android.contacts" to setOf("contactos", "agenda"),
+      "com.samsung.android.app.contacts" to setOf("contactos", "agenda"),
       "com.google.android.apps.nbu.files" to setOf("archivos", "files", "gestor de archivos"),
       "com.android.documentsui" to setOf("archivos", "files"),
+      "com.mi.android.globalFileexplorer" to setOf("archivos", "gestor de archivos"),
+      "com.sec.android.app.myfiles" to setOf("archivos", "mis archivos"),
       "com.google.android.keep" to setOf("notas", "keep"),
+      "com.miui.notes" to setOf("notas"),
+      "com.samsung.android.app.notes" to setOf("notas"),
       "com.google.android.apps.translate" to setOf("traductor", "translate"),
-      "com.google.android.apps.docs" to setOf("drive", "documentos"),
+      "com.google.android.apps.docs" to setOf("drive", "google drive", "documentos"),
       "com.ubercab" to setOf("uber"),
       "com.mercadolibre" to setOf("mercado libre", "mercadolibre"),
       "com.amazon.mShop.android.shopping" to setOf("amazon", "amason"),
@@ -95,16 +109,20 @@ object AppLaunchMatcher {
 
   private val labelAliases: Map<String, Set<String>> =
     mapOf(
-      "youtube" to setOf("yutub", "yu tub", "yo tuve", "yutu"),
-      "whatsapp" to setOf("wasap", "guasap", "guatsap", "watsap", "guasa", "wasa"),
-      "instagram" to setOf("insta", "instagran"),
-      "tiktok" to setOf("tik tok", "tictoc", "tito"),
-      "spotify" to setOf("espotifai", "spotifai", "espotify", "spoty"),
+      "youtube" to setOf("you tube", "yutub", "yu tub", "yo tuve", "yutu"),
+      "whatsapp" to setOf("wasap", "guasap", "guatsap", "watsap", "guasa", "wasa", "whats app"),
+      "instagram" to setOf("insta", "instagran", "insta gram"),
+      "tiktok" to setOf("tik tok", "tic toc", "tictoc", "tito"),
+      "spotify" to setOf("espotifai", "spotifai", "espotify", "spotifi", "spoty"),
       "netflix" to setOf("neflis", "netflis"),
-      "telegram" to setOf("telegra", "telegran"),
+      "telegram" to setOf("telegra", "telegran", "tele gram"),
       "chrome" to setOf("crom", "crome", "google chrome", "navegador"),
       "google chrome" to setOf("chrome", "crom", "navegador"),
       "gmail" to setOf("geimeil", "gemail", "yimeil", "correo"),
+      "google" to setOf("gugle", "gugel", "buscador"),
+      "chatgpt" to setOf("chat gpt", "gpt"),
+      "gemini" to setOf("geminis"),
+      "drive" to setOf("google drive", "documentos"),
       "facebook" to setOf("feisbuk", "feisbu"),
       "twitter" to setOf("tuiter", "x", "equis"),
       "x" to setOf("equis", "twitter", "tuiter"),
@@ -147,7 +165,27 @@ object AppLaunchMatcher {
 
   private fun normalizeQuery(raw: String): String {
     var norm = VoiceTextNormalizer.normalize(raw)
-    val stopPrefixes = listOf("la ", "el ", "los ", "las ", "un ", "una ", "mi ", "app ", "aplicacion ")
+    val stopPrefixes =
+      listOf(
+        "la app de ",
+        "la aplicacion de ",
+        "app de ",
+        "aplicacion de ",
+        "la app ",
+        "la aplicacion ",
+        "app ",
+        "aplicacion ",
+        "por favor ",
+        "la ",
+        "el ",
+        "los ",
+        "las ",
+        "un ",
+        "una ",
+        "mi ",
+        "del ",
+        "de ",
+      )
     var stripped = true
     while (stripped && norm.isNotEmpty()) {
       stripped = false
@@ -162,7 +200,7 @@ object AppLaunchMatcher {
         }
       }
     }
-    return norm
+    return norm.removeSuffix(" por favor").trim()
   }
 
   fun findBestMatch(
@@ -189,6 +227,7 @@ object AppLaunchMatcher {
       add(candidate.normalizedLabel)
       addAll(candidate.spokenAliases)
     }
+    val compactQuery = normQuery.replace(" ", "")
     val queryTokens = normQuery.split(' ').filter { it.length >= 2 }
 
     var bestScore = 0f
@@ -196,6 +235,10 @@ object AppLaunchMatcher {
       if (target.isBlank()) continue
       if (target == normQuery) {
         return if (!candidate.isSystemApp) 1.0f else 0.99f
+      }
+      val compactTarget = target.replace(" ", "")
+      if (compactTarget == compactQuery && compactQuery.length >= 3) {
+        bestScore = maxOf(bestScore, if (!candidate.isSystemApp) 0.98f else 0.97f)
       }
       if (target.startsWith(normQuery) || normQuery.startsWith(target)) {
         val ratio =
@@ -220,6 +263,14 @@ object AppLaunchMatcher {
       if (dist <= maxAllowedDist) {
         val sim = 1f - (dist.toFloat() / maxLen.coerceAtLeast(1))
         bestScore = maxOf(bestScore, sim)
+      }
+      if (compactQuery.length >= 4 && compactTarget.length >= 4) {
+        val compactDist = levenshtein(compactQuery, compactTarget)
+        if (compactDist <= 1) {
+          val compactMax = maxOf(compactQuery.length, compactTarget.length)
+          val sim = 1f - (compactDist.toFloat() / compactMax.coerceAtLeast(1))
+          bestScore = maxOf(bestScore, sim)
+        }
       }
     }
     return bestScore

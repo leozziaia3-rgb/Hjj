@@ -8,10 +8,16 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.ui.test.onNodeWithText
 import com.aistudio.gestocam.vnxrkq.control.DeviceActionExecutor
 import com.aistudio.gestocam.vnxrkq.data.GesturePreferencesRepository
+import com.aistudio.gestocam.vnxrkq.model.ActionLifecycleState
 import com.aistudio.gestocam.vnxrkq.model.DetectionSource
+import com.aistudio.gestocam.vnxrkq.model.DetectorTelemetry
 import com.aistudio.gestocam.vnxrkq.model.DeviceAction
 import com.aistudio.gestocam.vnxrkq.model.VoiceProtectionMode
 import com.aistudio.gestocam.vnxrkq.model.WandPointerMode
@@ -26,12 +32,15 @@ import com.aistudio.gestocam.vnxrkq.voice.InstalledAppCandidate
 import com.aistudio.gestocam.vnxrkq.voice.PreVadGate
 import com.aistudio.gestocam.vnxrkq.voice.VoiceActionTarget
 import com.aistudio.gestocam.vnxrkq.voice.VoiceCommandParser
+import com.aistudio.gestocam.vnxrkq.voice.VoiceDetectorCommand
 import com.aistudio.gestocam.vnxrkq.voice.VoiceGrammarBuilder
 import com.aistudio.gestocam.vnxrkq.voice.VoiceJsonDecoder
 import com.aistudio.gestocam.vnxrkq.voice.VoiceModelManager
 import com.aistudio.gestocam.vnxrkq.voice.VoiceModelState
 import com.aistudio.gestocam.vnxrkq.voice.VoiceParseDecision
+import com.aistudio.gestocam.vnxrkq.voice.VoicePlaybackGuard
 import com.aistudio.gestocam.vnxrkq.voice.VoiceRecognitionPayload
+import com.aistudio.gestocam.vnxrkq.voice.VoiceTabTarget
 import com.aistudio.gestocam.vnxrkq.voice.VoiceTextNormalizer
 import com.aistudio.gestocam.vnxrkq.voice.VoiceWordToken
 import java.io.ByteArrayOutputStream
@@ -569,5 +578,198 @@ class VoiceControlUnitTests {
     composeTestRule.onNodeWithTag("auth_microphone_row").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("auth_voice_model_row").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("wifi_only_model_switch").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun parserMapsInAppNavigationDetectorControlAndPreservesCameraAppLaunch() {
+    fun eval(phrase: String): VoiceActionTarget {
+      val res =
+        VoiceCommandParser.evaluate(
+          payload = VoiceRecognitionPayload(phrase),
+          protectionMode = VoiceProtectionMode.DIRECT,
+          isSpeakerMediaPlaying = false,
+          hasHeadphones = false,
+          continuousSpeechMs = 650L,
+        )
+      assertTrue("Expected Accepted for '$phrase' but got $res", res is VoiceParseDecision.Accepted)
+      return (res as VoiceParseDecision.Accepted).intent.target
+    }
+
+    assertEquals(VoiceActionTarget.NavigateTab(VoiceTabTarget.CONTROLS), eval("abre controles"))
+    assertEquals(VoiceActionTarget.NavigateTab(VoiceTabTarget.CONTROLS), eval("controles"))
+    assertEquals(VoiceActionTarget.NavigateTab(VoiceTabTarget.GUIDE), eval("abre guia"))
+    assertEquals(VoiceActionTarget.NavigateTab(VoiceTabTarget.AUTH), eval("autorizacion"))
+    assertEquals(VoiceActionTarget.NavigateTab(VoiceTabTarget.CAMERA), eval("cerrar panel"))
+
+    assertEquals(VoiceActionTarget.ControlDetector(VoiceDetectorCommand.PAUSE), eval("pausar camara"))
+    assertEquals(VoiceActionTarget.ControlDetector(VoiceDetectorCommand.RESUME), eval("reanudar camara"))
+    assertEquals(VoiceActionTarget.ControlDetector(VoiceDetectorCommand.START), eval("iniciar camara"))
+    assertEquals(VoiceActionTarget.ControlDetector(VoiceDetectorCommand.STOP), eval("apagar camara"))
+
+    // Opening the phone Camera app still resolves to LaunchAppQuery("camara")
+    assertEquals(VoiceActionTarget.LaunchAppQuery("camara"), eval("abre camara"))
+    assertEquals(
+      VoiceActionTarget.ControlDetector(VoiceDetectorCommand.PAUSE),
+      eval("pausar detector"),
+    )
+  }
+
+  @Test
+  fun launchAppFromBackgroundWithoutAccessibilityRejectsHonestlyAndPlaybackGuardResets() {
+    val context = ApplicationProvider.getApplicationContext<Application>()
+    val intent = Intent(Intent.ACTION_MAIN).apply { setPackage("com.example.demo") }
+    val bgRejected =
+      DeviceActionExecutor.executeLaunchApp(
+        context = context,
+        appLabel = "DemoApp",
+        launchIntent = intent,
+        confidence = 0.91f,
+        hapticEnabled = false,
+        allowDirectStartFallback = false,
+      )
+    assertFalse(bgRejected.executedGlobally)
+    assertEquals(ActionLifecycleState.REJECTED, bgRejected.lifecycleState)
+
+    val guard = VoicePlaybackGuard(context)
+    guard.start()
+    guard.stop()
+    val snap = guard.currentSnapshot()
+    assertFalse(snap.isMediaPlaying)
+    assertFalse(snap.hasHeadphonesConnected)
+  }
+
+  @Test
+  fun detectorScreenShowsVoiceMicWithoutCameraAndDisplaysRuntimeVoiceError() {
+    val context = ApplicationProvider.getApplicationContext<Application>()
+    val app = context.applicationContext as Application
+    shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+
+    composeTestRule.setContent {
+      GestoCamTheme(darkTheme = true) {
+        DetectorScreen(
+          uiState =
+            MainUiState(
+              isStateHydrated = true,
+              isDetectorActive = false,
+              isAccessibilityEnabled = true,
+              handModelState = HandModelState.Ready("Descargado", 7_800_000L),
+              voiceModelState = VoiceModelState.Ready("Listo", 39_000_000L),
+              voiceControlEnabled = true,
+              telemetry =
+                DetectorTelemetry(
+                  isVoiceEnabled = true,
+                  isVoiceListening = true,
+                  voiceErrorMessage = "Micrófono sin audio (bloqueado o silenciado)",
+                ),
+            ),
+          isWideLayout = false,
+          suppressAutoStart = true,
+          onStartDetector = {},
+          onStopDetector = {},
+          onToggleSoftPause = {},
+          onToggleBackground = {},
+          onDownloadHandModel = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("hud_voice_mic_icon").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_controls").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("voice_control_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Micrófono sin audio (bloqueado o silenciado)").assertIsDisplayed()
+  }
+
+  @Test
+  fun parserRejectsBareCerrarAndEstoWakeWordUnderSpeakerGuard() {
+    val guardedWithEsto =
+      VoiceCommandParser.evaluate(
+        payload = VoiceRecognitionPayload("esto ir atras"),
+        protectionMode = VoiceProtectionMode.ADAPTIVE_SPEAKER_GUARD,
+        isSpeakerMediaPlaying = true,
+        hasHeadphones = false,
+        continuousSpeechMs = 650L,
+      )
+    assertTrue("Expected Rejected for 'esto ir atras' under speaker guard", guardedWithEsto is VoiceParseDecision.Rejected)
+
+    val bareCerrar =
+      VoiceCommandParser.evaluate(
+        payload = VoiceRecognitionPayload("cerrar"),
+        protectionMode = VoiceProtectionMode.DIRECT,
+        isSpeakerMediaPlaying = false,
+        hasHeadphones = false,
+        continuousSpeechMs = 650L,
+      )
+    assertTrue("Expected Rejected for bare 'cerrar'", bareCerrar is VoiceParseDecision.Rejected)
+
+    val bareCierra =
+      VoiceCommandParser.evaluate(
+        payload = VoiceRecognitionPayload("cierra"),
+        protectionMode = VoiceProtectionMode.DIRECT,
+        isSpeakerMediaPlaying = false,
+        hasHeadphones = false,
+        continuousSpeechMs = 650L,
+      )
+    assertTrue("Expected Rejected for bare 'cierra'", bareCierra is VoiceParseDecision.Rejected)
+
+    val explicitPanelClose =
+      VoiceCommandParser.evaluate(
+        payload = VoiceRecognitionPayload("cerrar panel"),
+        protectionMode = VoiceProtectionMode.DIRECT,
+        isSpeakerMediaPlaying = false,
+        hasHeadphones = false,
+        continuousSpeechMs = 650L,
+      )
+    assertTrue(explicitPanelClose is VoiceParseDecision.Accepted)
+  }
+
+  @Test
+  fun coordinatorTryHandleInAppBackAndRuntimeVoiceErrorRecoveryWorkSafely() {
+    val context = ApplicationProvider.getApplicationContext<Application>()
+    DetectorCoordinator.ensureInitialized(context)
+
+    val owner =
+      object : LifecycleOwner {
+        val registry = LifecycleRegistry(this).apply { currentState = Lifecycle.State.STARTED }
+        override val lifecycle: Lifecycle
+          get() = registry
+      }
+    var backHandledCount = 0
+    val token =
+      DetectorCoordinator.registerVoiceUiHandlers(
+        onNavigateTab = { true },
+        onControlDetector = { true },
+        onBackIfSheetOpen = {
+          backHandledCount++
+          true
+        },
+      )
+
+    try {
+      DetectorCoordinator.attachUiLifecycle(context, owner)
+      DetectorCoordinator.setUiSheetOpen(false)
+      assertFalse(DetectorCoordinator.tryHandleInAppBack())
+
+      DetectorCoordinator.setUiSheetOpen(true)
+      assertTrue(DetectorCoordinator.tryHandleInAppBack())
+      assertEquals(1, backHandledCount)
+
+      owner.registry.currentState = Lifecycle.State.CREATED
+      assertFalse(DetectorCoordinator.tryHandleInAppBack())
+
+      val bgMsg = "Voz pausada en segundo plano (abre GestoCam para reactivar)"
+      DetectorCoordinator.reportVoiceRuntimeError(bgMsg)
+      assertEquals(bgMsg, DetectorCoordinator.telemetry.value.voiceErrorMessage)
+
+      owner.registry.currentState = Lifecycle.State.STARTED
+      assertNull(DetectorCoordinator.telemetry.value.voiceErrorMessage)
+    } finally {
+      DetectorCoordinator.reportVoiceRuntimeError(null)
+      DetectorCoordinator.setUiSheetOpen(false)
+      DetectorCoordinator.unregisterVoiceUiHandlers(token)
+      owner.registry.currentState = Lifecycle.State.DESTROYED
+      DetectorCoordinator.shutdown(context)
+    }
   }
 }

@@ -59,12 +59,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aistudio.gestocam.vnxrkq.R
 import com.aistudio.gestocam.vnxrkq.model.VoiceProtectionMode
 import com.aistudio.gestocam.vnxrkq.model.WandPointerMode
+import com.aistudio.gestocam.vnxrkq.service.DetectorCoordinator
 import com.aistudio.gestocam.vnxrkq.ui.MainUiState
 import com.aistudio.gestocam.vnxrkq.ui.components.CameraHudView
 import com.aistudio.gestocam.vnxrkq.ui.screens.sheets.FloatingLiquidGlassDock
 import com.aistudio.gestocam.vnxrkq.ui.theme.LocalGestoColors
 import com.aistudio.gestocam.vnxrkq.vision.HandModelState
+import com.aistudio.gestocam.vnxrkq.voice.VoiceDetectorCommand
 import com.aistudio.gestocam.vnxrkq.voice.VoiceModelState
+import com.aistudio.gestocam.vnxrkq.voice.VoiceTabTarget
 
 @Composable
 fun DetectorScreen(
@@ -490,6 +493,82 @@ fun DetectorScreen(
   val latestUiState by rememberUpdatedState(uiState)
   val latestHasCameraPermission by rememberUpdatedState(hasCameraPermission)
   val latestSuppressAutoStart by rememberUpdatedState(suppressAutoStart)
+  val latestOnStopDetector by rememberUpdatedState(onStopDetector)
+  val latestOnToggleSoftPause by rememberUpdatedState(onToggleSoftPause)
+  val latestStartOrAllowAction by rememberUpdatedState(startOrAllowAction)
+
+  LaunchedEffect(isSheetOpen) {
+    DetectorCoordinator.setUiSheetOpen(isSheetOpen)
+  }
+
+  DisposableEffect(activityLifecycleOwner) {
+    if (!suppressAutoStart) {
+      DetectorCoordinator.attachUiLifecycle(context, activityLifecycleOwner)
+    }
+    val handlerToken =
+      DetectorCoordinator.registerVoiceUiHandlers(
+        onNavigateTab = { target ->
+          activeTab =
+            when (target) {
+              VoiceTabTarget.CAMERA -> GestoScreenTab.CAMERA
+              VoiceTabTarget.CONTROLS -> GestoScreenTab.CONTROLS
+              VoiceTabTarget.GUIDE -> GestoScreenTab.GUIDE
+              VoiceTabTarget.AUTH -> GestoScreenTab.AUTH
+            }
+          true
+        },
+        onControlDetector = { cmd ->
+          when (cmd) {
+            VoiceDetectorCommand.START -> {
+              if (!latestUiState.isDetectorActive) {
+                latestStartOrAllowAction()
+              } else if (latestUiState.telemetry.isUserSoftPaused) {
+                latestOnToggleSoftPause()
+              }
+              true
+            }
+            VoiceDetectorCommand.STOP -> {
+              if (latestUiState.isDetectorActive || latestUiState.isBackgroundRunning) {
+                latestOnStopDetector(activityLifecycleOwner)
+                true
+              } else {
+                false
+              }
+            }
+            VoiceDetectorCommand.RESUME -> {
+              if (!latestUiState.isDetectorActive) {
+                latestStartOrAllowAction()
+              } else if (latestUiState.telemetry.isUserSoftPaused) {
+                latestOnToggleSoftPause()
+              }
+              true
+            }
+            VoiceDetectorCommand.PAUSE -> {
+              if (!latestUiState.telemetry.isUserSoftPaused) {
+                latestOnToggleSoftPause()
+              }
+              true
+            }
+            VoiceDetectorCommand.TOGGLE_PAUSE -> {
+              latestOnToggleSoftPause()
+              true
+            }
+          }
+        },
+        onBackIfSheetOpen = {
+          if (activeTab != GestoScreenTab.CAMERA) {
+            activeTab = GestoScreenTab.CAMERA
+            true
+          } else {
+            false
+          }
+        },
+      )
+    onDispose {
+      DetectorCoordinator.setUiSheetOpen(false)
+      DetectorCoordinator.unregisterVoiceUiHandlers(handlerToken)
+    }
+  }
   val movableCameraHud = remember {
     movableContentOf { hudModifier: Modifier ->
       CameraHudView(

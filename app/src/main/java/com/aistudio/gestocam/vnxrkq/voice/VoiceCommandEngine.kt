@@ -16,6 +16,8 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import com.aistudio.gestocam.vnxrkq.control.DeviceActionExecutor
+import com.aistudio.gestocam.vnxrkq.model.ActionLifecycleState
+import com.aistudio.gestocam.vnxrkq.model.AppProfile
 import com.aistudio.gestocam.vnxrkq.model.DetectionSource
 import com.aistudio.gestocam.vnxrkq.model.DeviceAction
 import com.aistudio.gestocam.vnxrkq.model.GestureEvent
@@ -185,16 +187,21 @@ class VoiceCommandEngine(
   private val onCommandExecuted: (VoiceCommandIntent, GestureEvent?) -> Unit,
   private val onSetWandMode: (WandPointerMode) -> Unit,
   private val onToggleDetectorPause: () -> Unit,
+  private val onNavigateTab: (VoiceTabTarget) -> Boolean = { false },
+  private val onControlDetector: (VoiceDetectorCommand) -> Boolean = { false },
+  private val onInAppBackIfSheetOpen: () -> Boolean = { false },
+  private val isUiInForegroundProvider: () -> Boolean = { false },
 ) {
   companion object {
     private const val TAG = "VoiceCommandEngine"
     private const val SAMPLE_RATE_HZ = 16_000
     private const val CHUNK_SAMPLES = 1_600 // 100 ms @ 16 kHz mono PCM16
-    private const val COMMAND_COOLDOWN_MS = 1_200L
+    private const val COMMAND_COOLDOWN_MS = 900L
     private const val POST_ACTION_SUPPRESS_MS = 280L
-    private const val PREFIX_STITCH_WINDOW_MS = 1_500L
+    private const val PREFIX_STITCH_WINDOW_MS = 3_500L
     private const val PRE_ROLL_FRAME_COUNT = 2
     private const val GUARD_HINT_COOLDOWN_MS = 2_600L
+    private const val SILENT_ZERO_CHUNK_THRESHOLD = 25
 
     @Volatile private var voskLogInitialized = false
 
@@ -336,6 +343,7 @@ class VoiceCommandEngine(
     val preRollBytes = ArrayDeque<Pair<ByteArray, Int>>(PRE_ROLL_FRAME_COUNT + 1)
     var wasFeedingVad = false
     var lastTelemetryUiMs = 0L
+    var consecutiveZeroChunks = 0
 
     try {
       if (!isCurrentSession(myGen)) return
@@ -432,6 +440,16 @@ class VoiceCommandEngine(
 
         if (recognizer == null) {
           recognizer = createConfiguredRecognizer(model)
+          if (recognizer == null) {
+            if (sessionGen.get() == myGen) {
+              _telemetry.value =
+                _telemetry.value.copy(
+                  isListening = false,
+                  errorMessage = "No se pudo iniciar el reconocedor de voz",
+                )
+            }
+            break
+          }
         }
 
         val samplesRead = audioRecord.read(shortBuf, 0, shortBuf.size)
@@ -449,6 +467,20 @@ class VoiceCommandEngine(
           }
           continue
         }
+
+        var hasNonZeroSample = false
+        for (i in 0 until samplesRead) {
+          if (shortBuf[i].toInt() != 0) {
+            hasNonZeroSample = true
+            break
+          }
+        }
+        if (hasNonZeroSample) {
+          consecutiveZeroChunks = 0
+        } else {
+          consecutiveZeroChunks++
+        }
+        val isZeroAudioBlocked = consecutiveZeroChunks >= SILENT_ZERO_CHUNK_THRESHOLD
 
         val nowElapsed = SystemClock.elapsedRealtime()
         val guardSnap = playbackGuard.currentSnapshot(nowElapsed)
@@ -468,8 +500,23 @@ class VoiceCommandEngine(
           lastActionElapsed > 0L && nowElapsed - lastActionElapsed < POST_ACTION_SUPPRESS_MS
 
         var inferenceMs = 0f
-        if (recognizer != null && !insideHapticWindow) {
-          if (vad.shouldFeedRecognizer) {
+        if (recognizer != null) {
+          if (vad.flushUtterance) {
+            wasFeedingVad = false
+            preRollBytes.clear()
+            val t0 = SystemClock.elapsedRealtimeNanos()
+            val rawJson = recognizer.finalResult
+            inferenceMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000f
+            handleRecognizedJson(
+              rawJson = rawJson,
+              continuousSpeechMs = vad.continuousSpeechMs,
+              guardSnap = guardSnap,
+              protectionMode = protectionMode,
+              nowElapsedMs = nowElapsed,
+              inferenceMs = inferenceMs,
+            )
+            runCatching { recognizer.reset() }
+          } else if (vad.shouldFeedRecognizer && !insideHapticWindow) {
             val t0 = SystemClock.elapsedRealtimeNanos()
             if (!wasFeedingVad) {
               while (preRollBytes.isNotEmpty()) {
@@ -492,49 +539,43 @@ class VoiceCommandEngine(
                 inferenceMs = inferenceMs,
               )
             }
-          } else if (vad.flushUtterance) {
+          } else if (!vad.shouldFeedRecognizer) {
             wasFeedingVad = false
-            preRollBytes.clear()
-            val t0 = SystemClock.elapsedRealtimeNanos()
-            val rawJson = recognizer.finalResult
-            inferenceMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000f
-            handleRecognizedJson(
-              rawJson = rawJson,
-              continuousSpeechMs = vad.continuousSpeechMs,
-              guardSnap = guardSnap,
-              protectionMode = protectionMode,
-              nowElapsedMs = nowElapsed,
-              inferenceMs = inferenceMs,
-            )
-            runCatching { recognizer.reset() }
-          } else {
-            wasFeedingVad = false
-            val frameCopy = ByteArray(samplesRead * 2)
-            shortsToLittleEndianBytes(shortBuf, samplesRead, frameCopy)
-            if (preRollBytes.size >= PRE_ROLL_FRAME_COUNT) {
-              preRollBytes.removeFirst()
+            if (!insideHapticWindow) {
+              val frameCopy = ByteArray(samplesRead * 2)
+              shortsToLittleEndianBytes(shortBuf, samplesRead, frameCopy)
+              if (preRollBytes.size >= PRE_ROLL_FRAME_COUNT) {
+                preRollBytes.removeFirst()
+              }
+              preRollBytes.addLast(frameCopy to (samplesRead * 2))
             }
-            preRollBytes.addLast(frameCopy to (samplesRead * 2))
           }
         } else if (!vad.isSpeechActive) {
           wasFeedingVad = false
         }
 
+        val desiredListening = !isZeroAudioBlocked
+        val desiredError =
+          if (isZeroAudioBlocked) "Micrófono sin audio (bloqueado o silenciado)" else null
         val curState = _telemetry.value
         val stateChanged =
           curState.isSpeechActive != vad.isSpeechActive ||
             curState.isPlaybackGuarded != guardSnap.isSpeakerBleedRisk ||
-            !curState.isListening
-        if ((stateChanged || (vad.isSpeechActive && nowElapsed - lastTelemetryUiMs >= 250L)) && isCurrentSession(myGen)) {
+            curState.isListening != desiredListening ||
+            curState.errorMessage != desiredError
+        if (
+          (stateChanged || (vad.isSpeechActive && nowElapsed - lastTelemetryUiMs >= 250L)) &&
+            isCurrentSession(myGen)
+        ) {
           lastTelemetryUiMs = nowElapsed
           _telemetry.value =
             curState.copy(
-              isListening = true,
-              isSpeechActive = vad.isSpeechActive,
+              isListening = desiredListening,
+              isSpeechActive = vad.isSpeechActive && desiredListening,
               isPlaybackGuarded = guardSnap.isSpeakerBleedRisk,
               inferenceLatencyMs =
                 if (inferenceMs > 0f) inferenceMs else curState.inferenceLatencyMs,
-              errorMessage = null,
+              errorMessage = desiredError,
             )
         }
       }
@@ -660,11 +701,16 @@ class VoiceCommandEngine(
       is VoiceParseDecision.Accepted -> {
         lastCommandTriggerElapsedMs = nowElapsedMs
         val event = dispatchIntent(decision.intent)
+        val isTerminalFailure =
+          event != null &&
+            (event.lifecycleState == ActionLifecycleState.REJECTED ||
+              event.lifecycleState == ActionLifecycleState.CANCELLED ||
+              (event.lifecycleState == null && !event.executedGlobally))
         val bannerLabel =
-          if (event != null && !event.executedGlobally && event.action != DeviceAction.NONE) {
-            event.statusMessage.ifBlank { decision.intent.displayLabel }
+          if (isTerminalFailure) {
+            event?.statusMessage?.takeIf { it.isNotBlank() } ?: decision.intent.displayLabel
           } else {
-            event?.gestureLabel ?: decision.intent.displayLabel
+            event?.gestureLabel?.takeIf { it.isNotBlank() } ?: decision.intent.displayLabel
           }
         val nowWall = System.currentTimeMillis()
         _telemetry.value =
@@ -679,10 +725,47 @@ class VoiceCommandEngine(
     }
   }
 
+  private fun localVoiceEvent(
+    action: DeviceAction,
+    gestureLabel: String,
+    confidence: Float,
+    executedGlobally: Boolean,
+    statusMessage: String,
+  ): GestureEvent =
+    GestureEvent(
+      id = -SystemClock.elapsedRealtimeNanos(),
+      gestureLabel = gestureLabel,
+      gestureType = null,
+      action = action,
+      source = DetectionSource.VOSK_VOICE,
+      confidence = confidence,
+      timestampMs = System.currentTimeMillis(),
+      executedGlobally = executedGlobally,
+      statusMessage = statusMessage,
+      activeProfile = AppProfile.GENERAL,
+      countsTowardSandboxNav = false,
+      lifecycleState =
+        if (executedGlobally) ActionLifecycleState.COMPLETED else ActionLifecycleState.REJECTED,
+    )
+
   private fun dispatchIntent(intent: VoiceCommandIntent): GestureEvent? {
     val haptic = hapticEnabledProvider()
     return when (val target = intent.target) {
       is VoiceActionTarget.SystemAction -> {
+        if (
+          target.action == DeviceAction.GLOBAL_BACK &&
+            isUiInForegroundProvider() &&
+            onInAppBackIfSheetOpen()
+        ) {
+          DeviceActionExecutor.triggerFeedbackHaptic(appContext, haptic)
+          return localVoiceEvent(
+            action = DeviceAction.GLOBAL_BACK,
+            gestureLabel = intent.displayLabel,
+            confidence = intent.confidence,
+            executedGlobally = true,
+            statusMessage = intent.displayLabel,
+          )
+        }
         if (target.action == DeviceAction.TOGGLE_DETECTOR_PAUSE) {
           onToggleDetectorPause()
         }
@@ -699,28 +782,55 @@ class VoiceCommandEngine(
 
       is VoiceActionTarget.SetWandMode -> {
         onSetWandMode(target.mode)
-        DeviceActionExecutor.execute(
-          context = appContext,
-          gesture = null,
-          gestureLabel = intent.displayLabel,
+        DeviceActionExecutor.triggerFeedbackHaptic(appContext, haptic)
+        localVoiceEvent(
           action = DeviceAction.NONE,
-          source = DetectionSource.VOSK_VOICE,
+          gestureLabel = intent.displayLabel,
           confidence = intent.confidence,
-          hapticEnabled = haptic,
+          executedGlobally = true,
+          statusMessage = intent.displayLabel,
+        )
+      }
+
+      is VoiceActionTarget.NavigateTab -> {
+        val handled = onNavigateTab(target.tab)
+        if (handled) {
+          DeviceActionExecutor.triggerFeedbackHaptic(appContext, haptic)
+        }
+        localVoiceEvent(
+          action = DeviceAction.NONE,
+          gestureLabel = intent.displayLabel,
+          confidence = intent.confidence,
+          executedGlobally = handled,
+          statusMessage =
+            if (handled) intent.displayLabel else "Abre GestoCam para cambiar de pestaña",
+        )
+      }
+
+      is VoiceActionTarget.ControlDetector -> {
+        val handled = onControlDetector(target.command)
+        if (handled) {
+          DeviceActionExecutor.triggerFeedbackHaptic(appContext, haptic)
+        }
+        localVoiceEvent(
+          action = DeviceAction.NONE,
+          gestureLabel = intent.displayLabel,
+          confidence = intent.confidence,
+          executedGlobally = handled,
+          statusMessage =
+            if (handled) intent.displayLabel else "No disponible en este momento",
         )
       }
 
       is VoiceActionTarget.LaunchAppQuery -> {
         val resolved = appLaunchResolver.resolveLaunchIntent(target.appQuery)
         if (resolved == null) {
-          DeviceActionExecutor.execute(
-            context = appContext,
-            gesture = null,
-            gestureLabel = "No encuentro la app «${target.appQuery}»",
-            action = DeviceAction.NONE,
-            source = DetectionSource.VOSK_VOICE,
+          localVoiceEvent(
+            action = DeviceAction.LAUNCH_APP,
+            gestureLabel = intent.displayLabel,
             confidence = intent.confidence,
-            hapticEnabled = false,
+            executedGlobally = false,
+            statusMessage = "No encuentro la app «${target.appQuery}»",
           )
         } else {
           val (appCandidate, launchIntent) = resolved
@@ -731,6 +841,7 @@ class VoiceCommandEngine(
             confidence = intent.confidence,
             hapticEnabled = haptic,
             gestureLabel = "Abrir ${appCandidate.displayLabel}",
+            allowDirectStartFallback = isUiInForegroundProvider(),
           )
         }
       }

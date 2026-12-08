@@ -223,7 +223,8 @@ fun GestoCamApp(
   val activityLifecycleOwner = (context as? androidx.lifecycle.LifecycleOwner) ?: lifecycleOwner
   val latestUiState by rememberUpdatedState(uiState)
 
-  DisposableEffect(lifecycleOwner) {
+  DisposableEffect(lifecycleOwner, activityLifecycleOwner) {
+    DetectorCoordinator.attachUiLifecycle(context, activityLifecycleOwner)
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
         viewModel.refreshAccessibilityStatus()

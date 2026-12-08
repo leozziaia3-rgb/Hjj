@@ -45,8 +45,13 @@ class VoicePlaybackGuard(context: Context) {
     val am = audioManager ?: return
 
     refreshAudioOutputs(am)
+    @Suppress("DEPRECATION")
+    val musicActive = runCatching { am.isMusicActive }.getOrDefault(false)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       refreshPlaybackConfigs(am.activePlaybackConfigurations)
+      if (!musicActive) {
+        rawMediaActive.set(false)
+      }
       val cb =
         object : AudioManager.AudioPlaybackCallback() {
           override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
@@ -56,10 +61,8 @@ class VoicePlaybackGuard(context: Context) {
       playbackCallback = cb
       runCatching { am.registerAudioPlaybackCallback(cb, mainHandler) }
     } else {
-      @Suppress("DEPRECATION")
-      val playing = runCatching { am.isMusicActive }.getOrDefault(false)
-      rawMediaActive.set(playing)
-      if (playing) lastMediaSeenElapsedMs.set(SystemClock.elapsedRealtime())
+      rawMediaActive.set(musicActive)
+      if (musicActive) lastMediaSeenElapsedMs.set(SystemClock.elapsedRealtime())
     }
 
     val devCb =
@@ -78,22 +81,29 @@ class VoicePlaybackGuard(context: Context) {
 
   fun stop() {
     if (!started.compareAndSet(true, false)) return
-    val am = audioManager ?: return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      playbackCallback?.let { cb -> runCatching { am.unregisterAudioPlaybackCallback(cb) } }
+    val am = audioManager
+    if (am != null) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        playbackCallback?.let { cb -> runCatching { am.unregisterAudioPlaybackCallback(cb) } }
+      }
+      deviceCallback?.let { cb -> runCatching { am.unregisterAudioDeviceCallback(cb) } }
     }
     playbackCallback = null
-    deviceCallback?.let { cb -> runCatching { am.unregisterAudioDeviceCallback(cb) } }
     deviceCallback = null
+    rawMediaActive.set(false)
+    headphonesConnected.set(false)
+    lastMediaSeenElapsedMs.set(0L)
   }
 
   fun currentSnapshot(nowElapsedMs: Long = SystemClock.elapsedRealtime()): VoiceGuardSnapshot {
     val am = audioManager
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O && am != null) {
+    if (am != null) {
       @Suppress("DEPRECATION")
       val playing = runCatching { am.isMusicActive }.getOrDefault(false)
       rawMediaActive.set(playing)
-      if (playing) lastMediaSeenElapsedMs.set(nowElapsedMs)
+      if (playing) {
+        lastMediaSeenElapsedMs.set(nowElapsedMs)
+      }
     }
 
     val mediaActive =
@@ -110,12 +120,15 @@ class VoicePlaybackGuard(context: Context) {
 
   private fun refreshPlaybackConfigs(configs: List<AudioPlaybackConfiguration>) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-    val mediaPlaying =
+    val hasMediaConfig =
       configs.any { cfg ->
         val usage = cfg.audioAttributes.usage
         usage == AudioAttributes.USAGE_MEDIA ||
           usage == AudioAttributes.USAGE_GAME
       }
+    @Suppress("DEPRECATION")
+    val musicActive = runCatching { audioManager?.isMusicActive }.getOrNull() ?: hasMediaConfig
+    val mediaPlaying = hasMediaConfig && musicActive
     rawMediaActive.set(mediaPlaying)
     if (mediaPlaying) {
       lastMediaSeenElapsedMs.set(SystemClock.elapsedRealtime())

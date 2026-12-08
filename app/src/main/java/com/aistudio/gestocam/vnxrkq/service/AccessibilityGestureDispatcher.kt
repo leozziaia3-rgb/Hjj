@@ -34,7 +34,7 @@ internal class AccessibilityGestureDispatcher(
     private const val TAG = "GestoCamA11yDispatch"
     private const val TAP_MAX_QUEUE_AGE_MS = 180L
     private const val MIN_TAP_INTERVAL_MS = 140L
-    private const val ACTION_MAX_QUEUE_AGE_MS = 280L
+    private const val ACTION_MAX_QUEUE_AGE_MS = 650L
   }
 
   private enum class SwipeDirection {

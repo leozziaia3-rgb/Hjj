@@ -10,6 +10,7 @@ import {
   type ProcessedHandFrameOutput,
   type WebMediaPipeFrameOutput,
 } from './handResultPostProcessor';
+import { prepareMediaPipeModuleLogging } from './mediapipeLogFilter';
 
 export const MODEL_CACHE_NAME = 'gestocam-mediapipe-model-v1';
 export const MODEL_CACHE_KEY = '/models/hand_landmarker.task';
@@ -992,6 +993,7 @@ export class WebHandLandmarkerEngine {
         this.consecutiveSlowGpuFrames = 0;
 
         if (!this.forceCpuDelegate) {
+          const gpuModuleGuard = prepareMediaPipeModuleLogging();
           try {
             const gpuInstance = await HandLandmarker.createFromOptions(resolved.fileset, {
               baseOptions: { ...baseOptions, delegate: 'GPU' },
@@ -1012,17 +1014,25 @@ export class WebHandLandmarkerEngine {
           } catch {
             if (this.isClosed) return false;
             this.forceCpuDelegate = true;
+          } finally {
+            gpuModuleGuard.restore();
           }
         }
 
-        const cpuInstance = await HandLandmarker.createFromOptions(resolved.fileset, {
-          baseOptions: { ...baseOptions, delegate: 'CPU' },
-          runningMode: 'VIDEO',
-          numHands: 1,
-          minHandDetectionConfidence: 0.42,
-          minHandPresenceConfidence: 0.4,
-          minTrackingConfidence: 0.3,
-        });
+        const cpuModuleGuard = prepareMediaPipeModuleLogging();
+        let cpuInstance: HandLandmarker;
+        try {
+          cpuInstance = await HandLandmarker.createFromOptions(resolved.fileset, {
+            baseOptions: { ...baseOptions, delegate: 'CPU' },
+            runningMode: 'VIDEO',
+            numHands: 1,
+            minHandDetectionConfidence: 0.42,
+            minHandPresenceConfidence: 0.4,
+            minTrackingConfidence: 0.3,
+          });
+        } finally {
+          cpuModuleGuard.restore();
+        }
         if (this.isClosed) {
           cpuInstance.close();
           return false;

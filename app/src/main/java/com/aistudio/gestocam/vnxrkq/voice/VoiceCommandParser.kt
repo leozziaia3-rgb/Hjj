@@ -6,12 +6,31 @@ import com.aistudio.gestocam.vnxrkq.model.WandPointerMode
 import java.text.Normalizer
 import java.util.Locale
 
+enum class VoiceTabTarget {
+  CAMERA,
+  CONTROLS,
+  GUIDE,
+  AUTH,
+}
+
+enum class VoiceDetectorCommand {
+  PAUSE,
+  RESUME,
+  START,
+  STOP,
+  TOGGLE_PAUSE,
+}
+
 sealed interface VoiceActionTarget {
   data class SystemAction(val action: DeviceAction) : VoiceActionTarget
 
   data class SetWandMode(val mode: WandPointerMode) : VoiceActionTarget
 
   data class LaunchAppQuery(val appQuery: String) : VoiceActionTarget
+
+  data class NavigateTab(val tab: VoiceTabTarget) : VoiceActionTarget
+
+  data class ControlDetector(val command: VoiceDetectorCommand) : VoiceActionTarget
 }
 
 data class VoiceWordToken(
@@ -106,6 +125,20 @@ object VoiceGrammarBuilder {
       "pausar detector",
       "reanudar camara",
       "reanudar detector",
+      "iniciar camara",
+      "empezar camara",
+      "apagar camara",
+      "detener camara",
+      "controles",
+      "abre controles",
+      "guia",
+      "abre guia",
+      "ayuda",
+      "autorizacion",
+      "permisos",
+      "abre permisos",
+      "cerrar panel",
+      "visor",
       "modo automatico",
       "activar varita",
       "solo puntero",
@@ -241,12 +274,15 @@ object VoiceCommandParser {
   private const val SPEAKER_GUARD_MIN_WORD_CONF = 0.42f
   private const val MAX_DIRECT_CONTINUOUS_SPEECH_MS = 2_800L
 
-  private val wakeWords = listOf("oye gesto ", "hola gesto ", "gesto ", "esto ", "ok gesto ")
+  private val wakeWords = listOf("oye gesto ", "hola gesto ", "gesto ", "ok gesto ")
   private val openPrefixes =
     listOf(
       "abre ",
+      "abreme ",
       "habre ",
       "abrir ",
+      "quiero abrir ",
+      "puedes abrir ",
       "inicia ",
       "iniciar ",
       "arranca ",
@@ -433,10 +469,11 @@ object VoiceCommandParser {
       "menu",
       "menu principal",
       "ir al inicio",
+      "ir a inicio",
       "volver al inicio",
+      "vete al inicio",
       "pantalla principal",
       "pantalla de inicio",
-      "ir a inicio",
       "escritorio" ->
         return VoiceActionTarget.SystemAction(DeviceAction.GLOBAL_HOME) to "Voz: Menú principal"
 
@@ -467,6 +504,7 @@ object VoiceCommandParser {
       "bajar pagina",
       "bajar pantalla",
       "siguiente video",
+      "video siguiente",
       "abajo" ->
         return VoiceActionTarget.SystemAction(DeviceAction.TOUCH_SCROLL_DOWN) to "Voz: Bajar página"
 
@@ -479,20 +517,28 @@ object VoiceCommandParser {
         return VoiceActionTarget.SystemAction(DeviceAction.TOUCH_SCROLL_UP) to "Voz: Subir página"
 
       "pasar pagina",
+      "pasa pagina",
       "siguiente pagina",
       "deslizar izquierda",
-      "desliza izquierda" ->
+      "desliza izquierda",
+      "deslizar a la izquierda",
+      "desliza a la izquierda" ->
         return VoiceActionTarget.SystemAction(DeviceAction.TOUCH_SWIPE_LEFT) to "Voz: Pasar página"
 
       "deslizar derecha",
-      "desliza derecha" ->
+      "desliza derecha",
+      "deslizar a la derecha",
+      "desliza a la derecha" ->
         return VoiceActionTarget.SystemAction(DeviceAction.TOUCH_SWIPE_RIGHT) to "Voz: Deslizar derecha"
 
       "tocar centro",
       "toca centro",
+      "toca en el centro",
+      "tocar en el centro",
       "hacer clic",
       "clic",
-      "pulsa centro" ->
+      "pulsa centro",
+      "pulsa en el centro" ->
         return VoiceActionTarget.SystemAction(DeviceAction.TOUCH_CENTER_TAP) to "Voz: Tocar centro"
 
       "captura",
@@ -509,44 +555,140 @@ object VoiceCommandParser {
       "pausar video",
       "pausa video",
       "pausa el video",
+      "para el video",
       "reanudar video",
       "reanuda video",
+      "continua video",
       "reproducir",
+      "dale al play",
       "pausa",
       "play" ->
         return VoiceActionTarget.SystemAction(DeviceAction.MEDIA_PLAY_PAUSE) to "Voz: Pausar / Reanudar"
 
       "siguiente cancion",
-      "pasa cancion" ->
+      "pasa cancion",
+      "siguiente tema",
+      "otra cancion" ->
         return VoiceActionTarget.SystemAction(DeviceAction.MEDIA_NEXT) to "Voz: Siguiente"
 
-      "cancion anterior" ->
+      "cancion anterior",
+      "tema anterior" ->
         return VoiceActionTarget.SystemAction(DeviceAction.MEDIA_PREVIOUS) to "Voz: Anterior"
 
       "subir volumen",
       "sube volumen",
       "sube el volumen",
-      "mas volumen" ->
+      "sube un poco",
+      "sube el sonido",
+      "mas volumen",
+      "mas alto" ->
         return VoiceActionTarget.SystemAction(DeviceAction.VOLUME_UP) to "Voz: Subir volumen"
 
       "bajar volumen",
       "baja volumen",
       "baja el volumen",
-      "menos volumen" ->
+      "baja un poco",
+      "baja el sonido",
+      "menos volumen",
+      "mas bajo" ->
         return VoiceActionTarget.SystemAction(DeviceAction.VOLUME_DOWN) to "Voz: Bajar volumen"
 
       "silenciar",
       "silencia",
-      "quitar silencio" ->
+      "silencio",
+      "quitar silencio",
+      "quita silencio",
+      "activa sonido",
+      "activar sonido",
+      "pon sonido",
+      "devuelve sonido" ->
         return VoiceActionTarget.SystemAction(DeviceAction.VOLUME_MUTE) to "Voz: Silencio"
+
+      "controles",
+      "ver controles",
+      "abre controles",
+      "abreme controles",
+      "abrir controles",
+      "abre los controles",
+      "panel controles",
+      "panel de controles",
+      "ir a controles",
+      "ve a controles" ->
+        return VoiceActionTarget.NavigateTab(VoiceTabTarget.CONTROLS) to "Voz: Controles"
+
+      "guia",
+      "ver guia",
+      "abre guia",
+      "abreme guia",
+      "abrir guia",
+      "abre la guia",
+      "ir a guia",
+      "ve a guia",
+      "ayuda",
+      "abre ayuda",
+      "abrir ayuda",
+      "ver ayuda",
+      "comandos",
+      "ver comandos" ->
+        return VoiceActionTarget.NavigateTab(VoiceTabTarget.GUIDE) to "Voz: Guía"
+
+      "autorizacion",
+      "ver autorizacion",
+      "abre autorizacion",
+      "abrir autorizacion",
+      "ir a autorizacion",
+      "permisos",
+      "ver permisos",
+      "abre permisos",
+      "abreme permisos",
+      "abrir permisos",
+      "abre los permisos",
+      "ir a permisos",
+      "ve a permisos" ->
+        return VoiceActionTarget.NavigateTab(VoiceTabTarget.AUTH) to "Voz: Autorización"
+
+      "camara",
+      "ver camara",
+      "visor",
+      "ir a camara",
+      "volver a camara",
+      "cerrar panel",
+      "cierra panel",
+      "cerrar ventana",
+      "cierra esto" ->
+        return VoiceActionTarget.NavigateTab(VoiceTabTarget.CAMERA) to "Voz: Cámara"
 
       "pausar camara",
       "pausa camara",
+      "pausa la camara",
       "pausar detector",
+      "pausa detector" ->
+        return VoiceActionTarget.ControlDetector(VoiceDetectorCommand.PAUSE) to "Voz: Cámara en pausa"
+
       "reanudar camara",
       "reanuda camara",
-      "reanudar detector" ->
-        return VoiceActionTarget.SystemAction(DeviceAction.TOGGLE_DETECTOR_PAUSE) to "Voz: Pausa / Reanudar cámara"
+      "reanuda la camara",
+      "reanudar detector",
+      "reanuda detector" ->
+        return VoiceActionTarget.ControlDetector(VoiceDetectorCommand.RESUME) to "Voz: Cámara reanudada"
+
+      "iniciar camara",
+      "inicia camara",
+      "empezar camara",
+      "empezar",
+      "activar camara",
+      "activa camara",
+      "encender camara",
+      "enciende camara" ->
+        return VoiceActionTarget.ControlDetector(VoiceDetectorCommand.START) to "Voz: Iniciar cámara"
+
+      "apagar camara",
+      "apaga camara",
+      "detener camara",
+      "deten camara",
+      "parar camara",
+      "para camara" ->
+        return VoiceActionTarget.ControlDetector(VoiceDetectorCommand.STOP) to "Voz: Apagar cámara"
 
       "modo automatico",
       "activar varita",

@@ -271,7 +271,22 @@ test('VoiceCommandParser tolerates ambient [unk] around commands, handles natura
     assert.equal(openWa.intent.displayLabel, 'Abrir WhatsApp');
   }
 
+  const openAppOf = VoiceCommandParser.evaluate({
+    payload: { text: 'gestos abre aplicacion de youtube', words: [] },
+    protectionMode: VoiceProtectionMode.ALWAYS_WAKE_WORD,
+    isSpeakerMediaPlaying: false,
+    hasHeadphones: false,
+    continuousSpeechMs: 800,
+  });
+  assert.equal(openAppOf.status, 'accepted');
+  if (openAppOf.status === 'accepted') {
+    assert.equal(openAppOf.intent.usedWakeWord, true);
+    assert.deepEqual(openAppOf.intent.target, { kind: 'launch_app_query', appQuery: 'youtube' });
+    assert.equal(openAppOf.intent.displayLabel, 'Abrir YouTube');
+  }
+
   assert.equal(VoiceCommandParser.isPrefixOnly('gesto'), true);
+  assert.equal(VoiceCommandParser.isPrefixOnly('gestos'), true);
   assert.equal(VoiceCommandParser.isPrefixOnly('oye gesto'), true);
   assert.equal(VoiceCommandParser.isPrefixOnly('abre'), true);
   assert.equal(VoiceCommandParser.isPrefixOnly('gesto abre'), true);

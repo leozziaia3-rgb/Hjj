@@ -1779,7 +1779,7 @@ class GestoCamAuditFixesTest {
               userStoppedDetector = false,
               backgroundServiceDesired = false,
             ),
-          ticket = staleGen,
+          expectedGen = staleGen,
         )
 
         val snap = repo.readSyncStartupSnapshotOrNull()!!

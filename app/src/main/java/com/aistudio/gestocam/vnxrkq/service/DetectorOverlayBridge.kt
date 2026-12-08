@@ -115,6 +115,9 @@ internal object DetectorOverlayBridge {
     hapticEnabled: Boolean,
   ) {
     if (action == DeviceAction.NONE) return
+    if (action == DeviceAction.GLOBAL_BACK && DetectorCoordinator.tryHandleInAppBack()) {
+      return
+    }
     DeviceActionExecutor.execute(
       context = context,
       gesture = detection.gesture,

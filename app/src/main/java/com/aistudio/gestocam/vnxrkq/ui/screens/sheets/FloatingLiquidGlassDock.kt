@@ -156,8 +156,7 @@ internal fun FloatingLiquidGlassDock(
                   tab == GestoScreenTab.CAMERA && isDetectorActive && !isSelected ->
                     gestoColors.signalGreen
                   tab == GestoScreenTab.CONTROLS &&
-                    isDetectorActive &&
-                    (isWandActive || isVoiceListening) &&
+                    ((isDetectorActive && isWandActive) || isVoiceListening) &&
                     !isSelected ->
                     gestoColors.signalGreen
                   tab == GestoScreenTab.AUTH && needsSetup && !isSelected -> gestoColors.amberPulse

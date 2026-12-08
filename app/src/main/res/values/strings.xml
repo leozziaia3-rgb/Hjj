@@ -141,11 +141,12 @@
     <string name="voice_control_title">Control por voz offline</string>
     <string name="voice_control_active_desc">Activo a la vez que los gestos (abre apps y navega)</string>
     <string name="voice_control_guarded_desc">Vídeo en altavoz: di «gesto» antes del comando</string>
-    <string name="voice_control_standby_desc">Simultáneo: se activará al iniciar el detector</string>
+    <string name="voice_control_standby_desc">Listo dentro de la app y al activar el detector</string>
     <string name="voice_control_idle_desc">Funciona a la vez que los gestos (apps y navegación offline)</string>
     <string name="voice_control_ready_idle_desc">Voz offline lista · Actívalo para usarlo con los gestos</string>
     <string name="voice_control_missing_mic_desc">Falta conceder permiso de micrófono</string>
     <string name="voice_control_missing_model_desc">Modelo Vosk pendiente de descarga</string>
+    <string name="voice_fgs_mic_blocked_bg">Voz pausada en segundo plano: abre GestoCam para reactivar el micrófono</string>
     <string name="voice_quick_button_label">Voz</string>
     <string name="voice_quick_button_on">Voz activa</string>
     <string name="voice_quick_button_downloading">Voz %1$d%%</string>
@@ -155,7 +156,7 @@
     <string name="guide_voice_open_title">Abrir aplicaciones</string>
     <string name="guide_voice_open_desc">«Abre YouTube», «Abrir WhatsApp», «Abre Cámara»</string>
     <string name="guide_voice_nav_title">Navegación y control</string>
-    <string name="guide_voice_nav_desc">«Ir atrás», «Menú principal», «Apps abiertas», «Bajar página», «Subir volumen»</string>
+    <string name="guide_voice_nav_desc">«Ir atrás», «Menú principal», «Apps abiertas», «Bajar página», «Subir volumen», «Abre Controles»</string>
     <string name="guide_voice_guard_title">Si suena un vídeo en altavoz</string>
     <string name="guide_voice_guard_desc">El escudo anti-vídeos se activa solo: di «gesto» antes (ej. «gesto ir atrás», «gesto abre YouTube»). Con auriculares es directo.</string>
     <string name="fgs_notification_voice_suffix"> · Voz activa</string>

@@ -267,11 +267,13 @@ internal fun VoiceControlCard(
 ) {
   val gestoColors = LocalGestoColors.current
   val voiceModelState = uiState.voiceModelState
+  val voiceRuntimeError = uiState.telemetry.voiceErrorMessage?.takeIf { it.isNotBlank() }
   val isListening = uiState.telemetry.isVoiceListening
   val isGuarded = uiState.telemetry.isVoicePlaybackGuarded
   val hasAttentionWarning =
     uiState.voiceControlEnabled &&
       (!hasMicrophonePermission ||
+        voiceRuntimeError != null ||
         voiceModelState is VoiceModelState.Error ||
         voiceModelState is VoiceModelState.WaitingWifi ||
         (voiceModelState !is VoiceModelState.Ready && voiceModelState !is VoiceModelState.Downloading))
@@ -303,6 +305,7 @@ internal fun VoiceControlCard(
       voiceModelState is VoiceModelState.Error -> voiceModelState.message
       voiceModelState !is VoiceModelState.Ready ->
         stringResource(R.string.voice_control_missing_model_desc)
+      voiceRuntimeError != null -> voiceRuntimeError
       isListening && isGuarded -> stringResource(R.string.voice_control_guarded_desc)
       isListening -> stringResource(R.string.voice_control_active_desc)
       else -> stringResource(R.string.voice_control_standby_desc)

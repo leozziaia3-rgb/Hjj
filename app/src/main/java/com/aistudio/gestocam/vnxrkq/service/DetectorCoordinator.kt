@@ -24,7 +24,9 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
 import com.aistudio.gestocam.vnxrkq.control.DeviceActionExecutor
 import com.aistudio.gestocam.vnxrkq.data.GesturePreferencesRepository
+import com.aistudio.gestocam.vnxrkq.model.ActionLifecycleState
 import com.aistudio.gestocam.vnxrkq.model.CalibrationSettings
+import com.aistudio.gestocam.vnxrkq.model.DetectionSource
 import com.aistudio.gestocam.vnxrkq.model.DetectorTelemetry
 import com.aistudio.gestocam.vnxrkq.model.DeviceAction
 import com.aistudio.gestocam.vnxrkq.model.GestureType
@@ -36,9 +38,11 @@ import com.aistudio.gestocam.vnxrkq.vision.HybridGestureAnalyzer
 import com.aistudio.gestocam.vnxrkq.vision.LowLightController
 import com.aistudio.gestocam.vnxrkq.vision.SensorFusionMonitor
 import com.aistudio.gestocam.vnxrkq.voice.VoiceCommandEngine
+import com.aistudio.gestocam.vnxrkq.voice.VoiceDetectorCommand
 import com.aistudio.gestocam.vnxrkq.voice.VoiceEngineTelemetry
 import com.aistudio.gestocam.vnxrkq.voice.VoiceModelManager
 import com.aistudio.gestocam.vnxrkq.voice.VoiceModelState
+import com.aistudio.gestocam.vnxrkq.voice.VoiceTabTarget
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -130,6 +134,9 @@ object DetectorCoordinator {
   @Volatile private var voiceEngine: VoiceCommandEngine? = null
   private var voiceTelemetryJob: Job? = null
   @Volatile private var lastVoiceTelemetry = VoiceEngineTelemetry()
+  @Volatile private var lastVoiceFailureLabel: String? = null
+  @Volatile private var lastVoiceFailureTimestamp: Long = 0L
+  @Volatile private var lastVoiceFailureElapsedMs: Long = 0L
   private var sensorFusion: SensorFusionMonitor? = null
   private val lowLightController = LowLightController()
   @Volatile private var boundCamera: Camera? = null
@@ -162,6 +169,15 @@ object DetectorCoordinator {
   @Volatile private var isFrontCameraActive: Boolean = true
   private var foregroundObserver: LifecycleEventObserver? = null
   private var observedForegroundOwner: LifecycleOwner? = null
+  @Volatile private var foregroundUiOwner: LifecycleOwner? = null
+  private var foregroundUiObserver: LifecycleEventObserver? = null
+  @Volatile private var isUiForegroundStarted: Boolean = false
+  @Volatile private var voiceUiHandlerToken: Any? = null
+  @Volatile private var uiNavigateTabHandler: ((VoiceTabTarget) -> Boolean)? = null
+  @Volatile private var uiControlDetectorHandler: ((VoiceDetectorCommand) -> Boolean)? = null
+  @Volatile private var uiBackIfSheetOpenHandler: (() -> Boolean)? = null
+  @Volatile private var isUiSheetOpen: Boolean = false
+  @Volatile private var voiceRuntimeErrorOverride: String? = null
   private val displayViewportHelper =
     DetectorDisplayViewportHelper(
       mainHandler = mainHandler,
@@ -355,6 +371,32 @@ object DetectorCoordinator {
         }
       }
       scope.launch {
+        DeviceActionExecutor.events.collect { event ->
+          val isVoiceFailure =
+            event.source == DetectionSource.VOSK_VOICE &&
+              (event.lifecycleState == ActionLifecycleState.REJECTED ||
+                event.lifecycleState == ActionLifecycleState.CANCELLED)
+          if (isVoiceFailure && event.statusMessage.isNotBlank()) {
+            val nowWall = System.currentTimeMillis()
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val updatedVoice =
+              synchronized(voiceLock) {
+                lastVoiceFailureLabel = event.statusMessage
+                lastVoiceFailureTimestamp = nowWall
+                lastVoiceFailureElapsedMs = nowElapsed
+                lastVoiceTelemetry
+                  .copy(
+                    lastCommandLabel = event.statusMessage,
+                    lastCommandTimestamp = nowWall,
+                    lastCommandElapsedMs = nowElapsed,
+                  )
+                  .also { lastVoiceTelemetry = it }
+              }
+            _telemetry.value = mergeVoiceTelemetry(_telemetry.value, updatedVoice)
+          }
+        }
+      }
+      scope.launch {
         runCatching {
           val initial = repo.readInitialSnapshot()
           if (syncSnapshot == null) {
@@ -460,7 +502,7 @@ object DetectorCoordinator {
       analyzer?.cancelActiveDrag()
       DeviceActionExecutor.cancelWandDrag()
       DetectorOverlayBridge.hideWandOverlay()
-      stopVoiceEngine()
+      cachedAppContext?.let { syncVoiceEngineLifecycle(it) } ?: stopVoiceEngine()
     }
     val repo = preferencesRepo
     if (repo != null) {
@@ -496,6 +538,121 @@ object DetectorCoordinator {
 
   fun onBackgroundServiceDestroyed() {
     _isBackgroundServiceRunning.value = false
+    voiceRuntimeErrorOverride = null
+    cachedAppContext?.let { syncVoiceEngineLifecycle(it) }
+  }
+
+  fun attachUiLifecycle(context: Context, lifecycleOwner: LifecycleOwner) {
+    if (lifecycleOwner is GestureDetectorService) return
+    ensureInitialized(context)
+    val appContext = context.applicationContext
+    if (foregroundUiOwner === lifecycleOwner && foregroundUiObserver != null) {
+      isUiForegroundStarted =
+        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+      if (isUiForegroundStarted) {
+        voiceRuntimeErrorOverride = null
+      }
+      syncVoiceEngineLifecycle(appContext)
+      return
+    }
+    detachUiLifecycle()
+    isUiForegroundStarted =
+      lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    if (isUiForegroundStarted) {
+      voiceRuntimeErrorOverride = null
+    }
+    val observer = LifecycleEventObserver { source, event ->
+      when (event) {
+        Lifecycle.Event.ON_START -> {
+          isUiForegroundStarted = true
+          voiceRuntimeErrorOverride = null
+          syncVoiceEngineLifecycle(appContext)
+        }
+        Lifecycle.Event.ON_STOP -> {
+          isUiForegroundStarted = false
+          syncVoiceEngineLifecycle(appContext)
+        }
+        Lifecycle.Event.ON_DESTROY -> {
+          isUiForegroundStarted = false
+          detachUiLifecycle(source)
+          syncVoiceEngineLifecycle(appContext)
+          shutdownIfNoUiAttached(appContext)
+        }
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    foregroundUiObserver = observer
+    foregroundUiOwner = lifecycleOwner
+    syncVoiceEngineLifecycle(appContext)
+  }
+
+  private fun detachUiLifecycle(onlyForOwner: LifecycleOwner? = null) {
+    val existingOwner = foregroundUiOwner
+    val existingObserver = foregroundUiObserver
+    if (
+      existingOwner != null &&
+        existingObserver != null &&
+        (onlyForOwner == null || onlyForOwner === existingOwner)
+    ) {
+      foregroundUiObserver = null
+      foregroundUiOwner = null
+      isUiForegroundStarted = false
+      if (Looper.myLooper() == Looper.getMainLooper()) {
+        runCatching { existingOwner.lifecycle.removeObserver(existingObserver) }
+      } else {
+        mainHandler.post { runCatching { existingOwner.lifecycle.removeObserver(existingObserver) } }
+      }
+    }
+  }
+
+  fun registerVoiceUiHandlers(
+    onNavigateTab: (VoiceTabTarget) -> Boolean,
+    onControlDetector: (VoiceDetectorCommand) -> Boolean,
+    onBackIfSheetOpen: () -> Boolean,
+  ): Any {
+    val token = Any()
+    synchronized(voiceLock) {
+      voiceUiHandlerToken = token
+      uiNavigateTabHandler = onNavigateTab
+      uiControlDetectorHandler = onControlDetector
+      uiBackIfSheetOpenHandler = onBackIfSheetOpen
+    }
+    return token
+  }
+
+  fun unregisterVoiceUiHandlers(token: Any) {
+    synchronized(voiceLock) {
+      if (voiceUiHandlerToken === token) {
+        voiceUiHandlerToken = null
+        uiNavigateTabHandler = null
+        uiControlDetectorHandler = null
+        uiBackIfSheetOpenHandler = null
+      }
+    }
+  }
+
+  fun setUiSheetOpen(open: Boolean) {
+    isUiSheetOpen = open
+  }
+
+  fun tryHandleInAppBack(): Boolean {
+    val handler =
+      synchronized(voiceLock) {
+        if (isUiCurrentlyInForeground() && isUiSheetOpen) uiBackIfSheetOpenHandler else null
+      } ?: return false
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      handler.invoke()
+    } else {
+      mainHandler.post { handler.invoke() }
+    }
+    return true
+  }
+
+  fun reportVoiceRuntimeError(message: String?) {
+    voiceRuntimeErrorOverride = message
+    cachedAppContext?.let { syncVoiceEngineLifecycle(it) }
+    _telemetry.value = mergeVoiceTelemetry(_telemetry.value, lastVoiceTelemetry)
   }
 
   fun hasAttachedPreviewSurface(): Boolean = surfaceProvider != null
@@ -528,6 +685,7 @@ object DetectorCoordinator {
     voiceEnabledVersion.incrementAndGet()
     _voiceControlEnabled.value = enabled
     currentSettings = currentSettings.copy(enableVoiceControl = enabled)
+    voiceRuntimeErrorOverride = null
     if (enabled && !VoiceModelManager.hasUsableModel(appContext)) {
       VoiceModelManager.ensureAutoDownloadStarted(appContext)
     }
@@ -583,6 +741,7 @@ object DetectorCoordinator {
 
   fun onMicrophonePermissionChanged(context: Context) {
     ensureInitialized(context)
+    voiceRuntimeErrorOverride = null
     syncVoiceEngineLifecycle(context.applicationContext)
   }
 
@@ -1656,14 +1815,14 @@ object DetectorCoordinator {
     DetectorOverlayBridge.hideWandOverlay()
     transitionSessionState(DetectorSessionState.Idle)
     if (!_isBackgroundServiceRunning.value) {
-      stopVoiceEngine()
       _isDetectorActive.value = false
       softPausedState = false
       _telemetry.value = mergeVoiceTelemetry(DetectorTelemetry(wandMode = _wandPointerMode.value))
+      syncVoiceEngineLifecycle(appContext)
       availabilityMonitor.unregister(appContext)
     } else if (_userStoppedDetector.value) {
-      stopVoiceEngine()
       softPausedState = false
+      syncVoiceEngineLifecycle(appContext)
     }
     val providerFuture = ProcessCameraProvider.getInstance(appContext)
     _isCameraTransitioning.value = true
@@ -1709,13 +1868,19 @@ object DetectorCoordinator {
   }
 
   fun shutdownIfNoUiAttached(context: Context) {
-    if (!_isBackgroundServiceRunning.value && observedForegroundOwner == null && activeLifecycleOwner == null) {
+    if (
+      !_isBackgroundServiceRunning.value &&
+        foregroundUiOwner == null &&
+        observedForegroundOwner == null &&
+        activeLifecycleOwner == null
+    ) {
       shutdown(context)
     }
   }
 
   fun shutdown(context: Context) {
     val appContext = context.applicationContext
+    detachUiLifecycle()
     stopVoiceEngine()
     synchronized(initLock) {
       initialized.set(false)
@@ -1753,32 +1918,42 @@ object DetectorCoordinator {
       lastVoiceCommandTimestamp = voice.lastCommandTimestamp,
       lastVoiceCommandElapsedMs = voice.lastCommandElapsedMs,
       voiceInferenceLatencyMs = voice.inferenceLatencyMs,
+      voiceErrorMessage = voiceRuntimeErrorOverride ?: voice.errorMessage,
     )
 
   private fun hasMicrophonePermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
       PackageManager.PERMISSION_GRANTED
 
+  private fun isUiCurrentlyInForeground(): Boolean =
+    isUiForegroundStarted ||
+      foregroundUiOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
+
   private fun syncVoiceEngineLifecycle(context: Context) {
     val appContext = context.applicationContext
-    val ownerStartedOrBg =
-      _isBackgroundServiceRunning.value ||
-        activeLifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
-    val sessionAllowsVoice =
+    val uiStarted = isUiCurrentlyInForeground()
+    val detectorOwnerStarted =
+      activeLifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
+    val canRunInUi =
+      uiStarted && _sessionState.value !is DetectorSessionState.ScreenSleep
+    val canRunInDetectorOrBg =
       (_isDetectorActive.value || _isBackgroundServiceRunning.value) &&
         _sessionState.value !is DetectorSessionState.ScreenSleep &&
         !_userStoppedDetector.value &&
-        ownerStartedOrBg
+        (_isBackgroundServiceRunning.value || detectorOwnerStarted)
+    val sessionAllowsVoice = canRunInUi || canRunInDetectorOrBg
+    val hasRuntimeBlock = voiceRuntimeErrorOverride != null
     val shouldRun =
       _voiceControlEnabled.value &&
         sessionAllowsVoice &&
+        !hasRuntimeBlock &&
         hasMicrophonePermission(appContext) &&
         VoiceModelManager.hasUsableModel(appContext)
 
     if (shouldRun) {
       startVoiceEngine(appContext)
     } else {
-      stopVoiceEngine()
+      stopVoiceEngine(clearRuntimeErrorOverride = !hasRuntimeBlock)
     }
   }
 
@@ -1806,26 +1981,111 @@ object DetectorCoordinator {
           onToggleDetectorPause = {
             mainHandler.post { toggleUserSoftPause() }
           },
+          onNavigateTab = { tab ->
+            val canNavigate = isUiCurrentlyInForeground() && uiNavigateTabHandler != null
+            if (canNavigate) {
+              mainHandler.post { uiNavigateTabHandler?.invoke(tab) }
+            }
+            canNavigate
+          },
+          onControlDetector = { command ->
+            val isUiAlive = isUiCurrentlyInForeground()
+            val hasHandler = uiControlDetectorHandler != null
+            when (command) {
+              VoiceDetectorCommand.TOGGLE_PAUSE -> {
+                mainHandler.post { toggleUserSoftPause() }
+                true
+              }
+              VoiceDetectorCommand.PAUSE -> {
+                mainHandler.post { setUserSoftPaused(true) }
+                true
+              }
+              VoiceDetectorCommand.RESUME -> {
+                val active = _isDetectorActive.value || _isBackgroundServiceRunning.value
+                if (active) {
+                  mainHandler.post { setUserSoftPaused(false) }
+                  true
+                } else if (isUiAlive && hasHandler) {
+                  mainHandler.post { uiControlDetectorHandler?.invoke(command) }
+                  true
+                } else {
+                  false
+                }
+              }
+              VoiceDetectorCommand.START -> {
+                if (_isDetectorActive.value && softPausedState) {
+                  mainHandler.post { setUserSoftPaused(false) }
+                  true
+                } else if (isUiAlive && hasHandler) {
+                  mainHandler.post { uiControlDetectorHandler?.invoke(command) }
+                  true
+                } else {
+                  false
+                }
+              }
+              VoiceDetectorCommand.STOP -> {
+                if (_isBackgroundServiceRunning.value) {
+                  mainHandler.post {
+                    if (isUiAlive && hasHandler) {
+                      uiControlDetectorHandler?.invoke(command)
+                    } else {
+                      setUserStoppedDetector(true)
+                      GestureDetectorService.stop(appContext)
+                    }
+                  }
+                  true
+                } else if (_isDetectorActive.value && isUiAlive && hasHandler) {
+                  mainHandler.post { uiControlDetectorHandler?.invoke(command) }
+                  true
+                } else {
+                  false
+                }
+              }
+            }
+          },
+          onInAppBackIfSheetOpen = { tryHandleInAppBack() },
+          isUiInForegroundProvider = { isUiCurrentlyInForeground() },
         )
       voiceEngine = engine
       voiceTelemetryJob?.cancel()
       voiceTelemetryJob =
         scope.launch {
           engine.telemetry.collect { vt ->
-            lastVoiceTelemetry = vt
-            _telemetry.value = mergeVoiceTelemetry(_telemetry.value, vt)
+            val effectiveVt =
+              synchronized(voiceLock) {
+                val failLabel = lastVoiceFailureLabel
+                if (failLabel != null && vt.lastCommandElapsedMs <= lastVoiceFailureElapsedMs) {
+                  vt.copy(
+                    lastCommandLabel = failLabel,
+                    lastCommandTimestamp = lastVoiceFailureTimestamp,
+                    lastCommandElapsedMs = lastVoiceFailureElapsedMs,
+                  )
+                } else {
+                  if (vt.lastCommandElapsedMs > lastVoiceFailureElapsedMs) {
+                    lastVoiceFailureLabel = null
+                  }
+                  vt
+                }.also { lastVoiceTelemetry = it }
+              }
+            _telemetry.value = mergeVoiceTelemetry(_telemetry.value, effectiveVt)
           }
         }
       engine.start()
     }
   }
 
-  private fun stopVoiceEngine() {
+  private fun stopVoiceEngine(clearRuntimeErrorOverride: Boolean = true) {
     synchronized(voiceLock) {
       voiceTelemetryJob?.cancel()
       voiceTelemetryJob = null
       voiceEngine?.stop()
       voiceEngine = null
+      if (clearRuntimeErrorOverride) {
+        voiceRuntimeErrorOverride = null
+      }
+      lastVoiceFailureLabel = null
+      lastVoiceFailureTimestamp = 0L
+      lastVoiceFailureElapsedMs = 0L
       lastVoiceTelemetry = VoiceEngineTelemetry()
       _telemetry.value = mergeVoiceTelemetry(_telemetry.value, VoiceEngineTelemetry())
     }

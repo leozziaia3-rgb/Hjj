@@ -393,12 +393,34 @@ class GestureDetectorService : LifecycleService() {
       lastNotificationWandMode = curWandMode
       val fgType = resolveForegroundServiceTypes()
       lastForegroundServiceTypes = fgType
-      ServiceCompat.startForeground(
-        this,
-        NOTIFICATION_ID,
-        buildNotification(initialText, curWandMode),
-        fgType,
-      )
+      try {
+        ServiceCompat.startForeground(
+          this,
+          NOTIFICATION_ID,
+          buildNotification(initialText, curWandMode),
+          fgType,
+        )
+        DetectorCoordinator.reportVoiceRuntimeError(null)
+      } catch (sec: SecurityException) {
+        if (
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            (fgType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0
+        ) {
+          val cameraOnlyType = fgType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE.inv()
+          lastForegroundServiceTypes = cameraOnlyType
+          ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            buildNotification(initialText, curWandMode),
+            cameraOnlyType,
+          )
+          DetectorCoordinator.reportVoiceRuntimeError(
+            getString(R.string.voice_fgs_mic_blocked_bg)
+          )
+        } else {
+          throw sec
+        }
+      }
     } catch (_: Throwable) {
       DetectorCoordinator.setUserStoppedDetector(true)
       DetectorCoordinator.setBackgroundServiceRunning(false)
@@ -468,7 +490,7 @@ class GestureDetectorService : LifecycleService() {
     if (desiredTypes == lastForegroundServiceTypes) return
     val text = lastNotificationText ?: getString(R.string.fgs_notification_text)
     val wand = lastNotificationWandMode ?: DetectorCoordinator.wandPointerMode.value
-    runCatching {
+    try {
       ServiceCompat.startForeground(
         this,
         NOTIFICATION_ID,
@@ -476,6 +498,18 @@ class GestureDetectorService : LifecycleService() {
         desiredTypes,
       )
       lastForegroundServiceTypes = desiredTypes
+      DetectorCoordinator.reportVoiceRuntimeError(null)
+    } catch (_: SecurityException) {
+      if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+          (desiredTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0
+      ) {
+        DetectorCoordinator.reportVoiceRuntimeError(
+          getString(R.string.voice_fgs_mic_blocked_bg)
+        )
+      }
+    } catch (_: Throwable) {
+      // Ignore transient notification/service update failure during teardown
     }
   }
 

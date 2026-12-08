@@ -14,7 +14,7 @@ import { pruneStaleVoskIndexedDbEntries } from './webVoskModelManager';
 const VOSK_SAMPLE_RATE = 16_000;
 const COMMAND_COOLDOWN_MS = 1_200;
 const POST_ACTION_SUPPRESS_MS = 280;
-const PREFIX_STITCH_WINDOW_MS = 1_500;
+const PREFIX_STITCH_WINDOW_MS = 2_200;
 const PRE_ROLL_FRAME_COUNT = 2;
 const GUARD_HINT_COOLDOWN_MS = 2_600;
 const WORKLET_PROCESSOR_NAME = 'gestocam-pcm-capture';

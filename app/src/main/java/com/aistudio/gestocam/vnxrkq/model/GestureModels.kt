@@ -534,6 +534,7 @@ data class DetectorTelemetry(
   val lastVoiceCommandTimestamp: Long = 0L,
   val lastVoiceCommandElapsedMs: Long = 0L,
   val voiceInferenceLatencyMs: Float = 0f,
+  val voiceErrorMessage: String? = null,
 )
 
 enum class ActionLifecycleState {

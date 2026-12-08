@@ -357,7 +357,7 @@ const SPEAKER_GUARD_MIN_MEAN_CONF = 0.58;
 const SPEAKER_GUARD_MIN_WORD_CONF = 0.42;
 const MAX_DIRECT_CONTINUOUS_SPEECH_MS = 2_800;
 
-const WAKE_WORDS = ['oye gesto ', 'hola gesto ', 'ok gesto ', 'gesto ', 'esto '] as const;
+const WAKE_WORDS = ['oye gesto ', 'hola gesto ', 'ok gesto ', 'gestos ', 'gesto ', 'esto '] as const;
 const OPEN_PREFIXES = [
   'abre ',
   'habre ',
@@ -384,8 +384,13 @@ const OPEN_PREFIXES = [
 const LEADING_ARTICLES = [
   'la app de ',
   'la aplicacion de ',
+  'app de ',
+  'aplicacion de ',
   'la aplicacion ',
   'la app ',
+  'aplicacion ',
+  'app ',
+  'por favor ',
   'el ',
   'la ',
   'los ',
@@ -394,6 +399,8 @@ const LEADING_ARTICLES = [
   'una ',
   'mi ',
   'mis ',
+  'del ',
+  'de ',
   'al ',
   'a ',
 ] as const;
@@ -438,7 +445,7 @@ function stripLeadingArticles(query: string): string {
       }
     }
   }
-  return current;
+  return current.replace(/\s+por favor$/, '').trim();
 }
 
 export function resolveWebVoiceLaunchTarget(query: string): WebVoiceAppEntry | null {
@@ -741,6 +748,7 @@ export const VoiceCommandParser = {
     if (!cleaned) return false;
     if (
       cleaned === 'gesto' ||
+      cleaned === 'gestos' ||
       cleaned === 'oye gesto' ||
       cleaned === 'hola gesto' ||
       cleaned === 'ok gesto'
